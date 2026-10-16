@@ -10,6 +10,7 @@ import RouteFinder from './components/RouteFinder';
 import MapView from './components/MapView';
 import Login from './components/Login';
 import { AppProvider, useApp } from './context/AppContext';
+import { Spinner } from './components/Spinner';
 import { LayoutDashboard, ListTodo, Calendar, Navigation, MapPin, Settings as SettingsIcon } from 'lucide-react';
 
 // 前回のロード時間をチェックして、10秒以内の再ロードなら警告を出して止める（デバッグ用・無限ループガード）
@@ -50,10 +51,7 @@ const AppContent = () => {
                     <div className="logo-icon" style={{ marginBottom: '1rem' }}>
                         <span className="logo-text" style={{ fontSize: '1.5rem' }}>DM</span>
                     </div>
-                    <div className="spinner"></div>
-                    <p style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.3em', color: 'rgba(255,255,255,0.2)', textTransform: 'uppercase', marginTop: '8px' }}>
-                        Authenticating
-                    </p>
+                    <Spinner size={32} label="認証中" />
                 </div>
             </div>
         );

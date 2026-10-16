@@ -261,21 +261,6 @@ body {
   letter-spacing: -0.05em;
 }
 
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 2px solid rgba(255, 255, 255, 0.06);
-  border-top-color: var(--primary);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* ─── Motion Table Rows ─────────────────────────────────────────────────── */
 .tr-hover-v13 {
   transition: background 0.3s cubic-bezier(0.23, 1, 0.32, 1), transform 0.3s;
@@ -1320,4 +1305,34 @@ tbody td {
 @keyframes fadeInUp {
   from { opacity: 0; transform: translate(-50%, -90%); }
   to   { opacity: 1; transform: translate(-50%, -100%); }
+}
+
+/* ============================================================
+   読み込み中の輪（Spinner）。全アプリ共通（2026-10-16 確定）
+   光の後ろを円錐状のグラデーションで少しずつ薄くし、端で途切れずに尾を引いて回る。文字は出さない
+   ============================================================ */
+.spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg, color-mix(in oklab, var(--primary) 15%, transparent) 90deg, var(--primary) 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+  animation: spinner-rotate 0.9s linear infinite;
+}
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spinner-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
 }

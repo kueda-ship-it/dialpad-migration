@@ -7,6 +7,7 @@ import {
     User, Shield, Check, Users, UserPlus, Trash2, Camera,
     ChevronRight, ChevronDown, Globe, Lock, AlertTriangle, Clock, Info
 } from 'lucide-react';
+import { SpinnerBlock } from './Spinner';
 import './Settings.css';
 
 const ROLE_OPTIONS = ['Admin', 'Manager', 'Editor', 'View'];
@@ -602,10 +603,7 @@ const Settings = () => {
                         )}
 
                         {loading ? (
-                            <div className="s-loading">
-                                <div className="s-spinner"></div>
-                                <p className="s-loading-text">Loading Profiles...</p>
-                            </div>
+                            <SpinnerBlock />
                         ) : fetchError ? (
                             <div style={{ padding: '3rem 2rem', textAlign: 'center' }}>
                                 <div style={{ width: '48px', height: '48px', margin: '0 auto 1rem', borderRadius: '50%', background: 'rgba(239,68,68,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

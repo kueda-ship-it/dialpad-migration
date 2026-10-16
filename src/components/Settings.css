@@ -645,38 +645,6 @@
     color: #ffffff;
 }
 
-/* Loading */
-.s-loading {
-    padding: 5rem 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1rem;
-}
-
-.s-spinner {
-    width: 48px;
-    height: 48px;
-    border: 4px solid rgba(59, 130, 246, 0.2);
-    border-top-color: #3b82f6;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-.s-loading-text {
-    color: #64748b;
-    font-weight: 900;
-    font-size: 0.625rem;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-}
-
 /* Table */
 .s-table-wrapper {
     border-radius: 16px;

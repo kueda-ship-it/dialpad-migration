@@ -6,7 +6,8 @@ import L from 'leaflet';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
-import { MapPin, Loader, Zap, AlertCircle, Search, X } from 'lucide-react';
+import { MapPin, Zap, AlertCircle, Search, X } from 'lucide-react';
+import { Spinner } from './Spinner';
 
 /* ─── Leaflet icon fix ──────────────────────────────────────────────────── */
 delete L.Icon.Default.prototype._getIconUrl;
@@ -258,7 +259,7 @@ const MapView = () => {
                     >
                         {geocoding ? (
                             <>
-                                <Loader size={13} className="animate-spin" />
+                                <Spinner size={13} />
                                 <span>{progress.done}/{progress.total}</span>
                                 {progress.current && (
                                     <span style={{ opacity: 0.55, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
