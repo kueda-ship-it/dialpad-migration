@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { canEditProjects, hasRole } from '../utils/roles';
+import { readProjectsCsv, CsvImportError } from '../utils/csvImport';
 import { AnimatePresence, motion } from 'framer-motion'; // eslint-disable-line no-unused-vars
 import {
     Search, Calendar, FileCheck,
@@ -609,6 +610,7 @@ const ProjectList = () => {
         licenseCount, licenseRemaining, setLicenseCount,
         user,
         addProject, updateProject, deleteProject,
+        fetchProjects,
     } = useApp();
 
     const [searchTerm, setSearchTerm] = useState('');
@@ -820,80 +822,34 @@ const ProjectList = () => {
 
     /* ─── CSV Import ── */
     const importFileRef = useRef(null);
-    const parseCSV = (text) => {
-        if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-        const rows = [];
-        let row = [];
-        let cell = '';
-        let inQuotes = false;
-        for (let i = 0; i < text.length; i++) {
-            const ch = text[i];
-            if (inQuotes) {
-                if (ch === '"') {
-                    if (text[i + 1] === '"') { cell += '"'; i++; }
-                    else inQuotes = false;
-                } else {
-                    cell += ch;
-                }
-            } else {
-                if (ch === '"') inQuotes = true;
-                else if (ch === ',') { row.push(cell); cell = ''; }
-                else if (ch === '\n' || ch === '\r') {
-                    if (ch === '\r' && text[i + 1] === '\n') i++;
-                    row.push(cell); cell = '';
-                    if (row.length > 1 || row[0] !== '') rows.push(row);
-                    row = [];
-                } else {
-                    cell += ch;
-                }
-            }
-        }
-        if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-        return rows;
-    };
     const [importPreview, setImportPreview] = useState(null);
     const [importing, setImporting] = useState(false);
-    const buildImportRow = (cols) => {
-        const unit_id = cols[0] || '';
-        const existing = projects.find(p => p.unit_id === unit_id || p.id === unit_id) || null;
-        return {
-            cols,
-            unit_id,
-            name: cols[1] || '',
-            address: cols[2] || '',
-            phone: cols[3] || '',
-            status: ['対応済','対応予定','未対応','リスケ'].includes(cols[4]) ? cols[4] : '未対応',
-            maintenance_month: cols[5] || '',
-            support_date: cols[6] || '',
-            master_update_done: cols[7] === '完了' || cols[7] === 'true',
-            locker_type: cols[8] || '',
-            notes: cols[9] || '',
-            line_suspended_date: cols[10] || '',
-            no_onsite: cols[11] === '現地なし' || cols[11] === 'true',
-            isDuplicate: !!existing,
-            existing,
-            action: existing ? 'skip' : 'add',
-        };
-    };
     const handleImportCSV = async (e) => {
         const file = e.target.files?.[0];
-        if (!file) return;
-        const text = await file.text();
-        const rows = parseCSV(text);
         e.target.value = '';
-        if (rows.length < 2) { alert('データがありません'); return; }
-        const parsed = [];
-        for (let i = 1; i < rows.length; i++) {
-            const cols = rows[i].map(c => (c ?? '').trim());
-            if (!cols[0]) continue;
-            parsed.push(buildImportRow(cols));
+        if (!file) return;
+        let result;
+        try {
+            result = await readProjectsCsv(file);
+        } catch (err) {
+            alert(err instanceof CsvImportError ? `取り込めません\n\n${err.message}` : `CSVの読み込みに失敗しました: ${err.message || err}`);
+            return;
         }
-        if (!parsed.length) { alert('有効なデータ行がありません'); return; }
-        setImportPreview({ fileName: file.name, rows: parsed });
+        const rows = result.rows.map(r => {
+            const existing = projects.find(p => p.unit_id === r.unit_id || p.id === r.unit_id) || null;
+            const hasError = r.errors.length > 0;
+            return {
+                ...r,
+                isDuplicate: !!existing,
+                existing,
+                action: hasError ? 'error' : (existing ? 'skip' : 'add'),
+            };
+        });
+        setImportPreview({ fileName: file.name, encoding: result.encoding, rows });
     };
     const setImportRowAction = (idx, action) => {
         setImportPreview(prev => {
-            if (!prev) return prev;
+            if (!prev || prev.rows[idx].action === 'error') return prev;
             const rows = prev.rows.slice();
             rows[idx] = { ...rows[idx], action };
             return { ...prev, rows };
@@ -902,17 +858,22 @@ const ProjectList = () => {
     const setAllDuplicatesAction = (action) => {
         setImportPreview(prev => {
             if (!prev) return prev;
-            const rows = prev.rows.map(r => r.isDuplicate ? { ...r, action } : r);
+            const rows = prev.rows.map(r => (r.isDuplicate && r.action !== 'error') ? { ...r, action } : r);
             return { ...prev, rows };
         });
     };
+    const withTimeout = (promise, ms = 15000) => Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('タイムアウトしました（15秒）')), ms)),
+    ]);
     const executeImport = async () => {
         if (!importPreview || importing) return;
         setImporting(true);
         let added = 0, updated = 0, skipped = 0;
+        const failures = [];
         try {
             for (const r of importPreview.rows) {
-                if (r.action === 'skip') { skipped++; continue; }
+                if (r.action === 'skip' || r.action === 'error') { skipped++; continue; }
                 const payload = {
                     unit_id: r.unit_id,
                     name: r.name,
@@ -927,23 +888,26 @@ const ProjectList = () => {
                     notes: r.notes,
                     no_onsite: r.no_onsite,
                 };
-                if (r.action === 'overwrite' && r.existing) {
-                    await updateProject({
-                        original_id: r.existing.id,
-                        id: r.unit_id,
-                        ...payload,
-                    });
-                    updated++;
-                } else {
-                    await addProject(payload);
-                    added++;
+                try {
+                    const res = (r.action === 'overwrite' && r.existing)
+                        ? await withTimeout(updateProject({ original_id: r.existing.id, id: r.unit_id, ...payload }))
+                        : await withTimeout(addProject(payload));
+                    if (res?.error) throw res.error;
+                    if (r.action === 'overwrite') updated++; else added++;
+                } catch (err) {
+                    failures.push(`${r.line}行目（${r.unit_id}）: ${err.message || err}`);
                 }
             }
             setImportPreview(null);
-            alert(`取込完了\n  追加: ${added}件\n  上書: ${updated}件\n  スキップ: ${skipped}件`);
-        } catch (err) {
-            alert(`取込中にエラーが発生しました: ${err.message || err}`);
+            const summary = `追加: ${added}件\n  上書: ${updated}件\n  スキップ: ${skipped}件`;
+            if (failures.length) {
+                const more = failures.length > 10 ? `\n…ほか${failures.length - 10}件` : '';
+                alert(`取込を終えましたが、${failures.length}件が保存できませんでした\n  ${summary}\n\n${failures.slice(0, 10).join('\n')}${more}`);
+            } else {
+                alert(`取込完了\n  ${summary}`);
+            }
         } finally {
+            await fetchProjects({ silent: true });
             setImporting(false);
         }
     };
@@ -1984,11 +1948,12 @@ const ProjectList = () => {
             <AnimatePresence>
                 {importPreview && (() => {
                     const rows = importPreview.rows;
-                    const dupCount = rows.filter(r => r.isDuplicate).length;
-                    const newCount = rows.length - dupCount;
+                    const errorCount = rows.filter(r => r.action === 'error').length;
+                    const dupCount = rows.filter(r => r.isDuplicate && r.action !== 'error').length;
+                    const newCount = rows.filter(r => !r.isDuplicate && r.action !== 'error').length;
                     const overwriteCount = rows.filter(r => r.isDuplicate && r.action === 'overwrite').length;
                     const skipCount = rows.filter(r => r.action === 'skip').length;
-                    const applyCount = rows.length - skipCount;
+                    const applyCount = rows.length - skipCount - errorCount;
                     return (
                         <div className="fixed inset-0 z-[1000] flex items-center justify-center p-6">
                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -2006,7 +1971,7 @@ const ProjectList = () => {
                                             CSV取込 <span style={{ color: '#3b82f6' }}>プレビュー</span>
                                         </h2>
                                         <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', marginTop: '6px' }}>
-                                            {importPreview.fileName} — 内容を確認してから取込してください
+                                            {importPreview.fileName}（{importPreview.encoding}）— 内容を確認してから取込してください
                                         </p>
                                     </div>
                                     <button className="icon-btn hover:bg-white/10" onClick={() => !importing && setImportPreview(null)} disabled={importing}><X size={18} /></button>
@@ -2023,6 +1988,11 @@ const ProjectList = () => {
                                     <div style={{ padding: '8px 14px', borderRadius: '10px', background: dupCount ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.03)', border: dupCount ? '1px solid rgba(245,158,11,0.4)' : '1px solid rgba(255,255,255,0.08)', fontSize: '12px', fontWeight: 700, color: dupCount ? '#f59e0b' : 'rgba(255,255,255,0.4)' }}>
                                         重複 <span style={{ fontSize: '14px' }}>{dupCount}</span> 件
                                     </div>
+                                    {errorCount > 0 && (
+                                        <div style={{ padding: '8px 14px', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', fontSize: '12px', fontWeight: 700, color: '#f87171' }}>
+                                            エラー <span style={{ fontSize: '14px' }}>{errorCount}</span> 件（取込しません）
+                                        </div>
+                                    )}
                                     {dupCount > 0 && (
                                         <div style={{ padding: '8px 14px', borderRadius: '10px', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', fontSize: '12px', fontWeight: 700, color: '#60a5fa' }}>
                                             上書 {overwriteCount} / スキップ {skipCount}
@@ -2050,7 +2020,7 @@ const ProjectList = () => {
 
                                 {/* Row list */}
                                 <div style={{ flex: 1, overflowY: 'auto', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', background: 'rgba(0,0,0,0.2)' }}>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '110px 110px 1fr 120px 120px 200px', gap: '10px', padding: '10px 14px', position: 'sticky', top: 0, background: 'rgba(20,20,30,0.95)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '110px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '10px', padding: '10px 14px', position: 'sticky', top: 0, background: 'rgba(20,20,30,0.95)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
                                         <div>状態</div>
                                         <div>号機ID</div>
                                         <div>物件名</div>
@@ -2060,17 +2030,22 @@ const ProjectList = () => {
                                     </div>
                                     {rows.map((r, idx) => {
                                         const sc = STATUS_COLORS[r.status] || STATUS_COLORS['未対応'];
+                                        const hasError = r.action === 'error';
                                         const skipping = r.action === 'skip';
                                         return (
                                             <div key={idx} style={{
-                                                display: 'grid', gridTemplateColumns: '110px 110px 1fr 120px 120px 200px', gap: '10px',
+                                                display: 'grid', gridTemplateColumns: '110px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '10px',
                                                 padding: '10px 14px', alignItems: 'center',
                                                 borderBottom: '1px solid rgba(255,255,255,0.04)',
                                                 opacity: skipping ? 0.45 : 1,
-                                                background: r.isDuplicate ? 'rgba(245,158,11,0.04)' : 'transparent',
+                                                background: hasError ? 'rgba(239,68,68,0.06)' : r.isDuplicate ? 'rgba(245,158,11,0.04)' : 'transparent',
                                             }}>
                                                 <div>
-                                                    {r.isDuplicate ? (
+                                                    {hasError ? (
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.4)', lineHeight: 1 }}>
+                                                            {r.line}行目
+                                                        </span>
+                                                    ) : r.isDuplicate ? (
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.35)', lineHeight: 1 }}>
                                                             重複
                                                         </span>
@@ -2080,8 +2055,8 @@ const ProjectList = () => {
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', fontFamily: 'monospace' }}>{r.unit_id}</div>
-                                                <div style={{ fontSize: '12px', fontWeight: 600, color: 'rgba(255,255,255,0.85)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>{r.name || <span style={{ color: 'rgba(255,255,255,0.3)' }}>—</span>}</div>
+                                                <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={r.unit_id}>{r.unit_id || '—'}</div>
+                                                <div style={{ fontSize: '12px', fontWeight: 600, color: 'rgba(255,255,255,0.85)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={r.name}>{r.name || <span style={{ color: 'rgba(255,255,255,0.3)' }}>—</span>}</div>
                                                 <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.7)', fontFamily: 'monospace' }}>{r.maintenance_month || '—'}</div>
                                                 <div>
                                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 700, borderRadius: '6px', background: sc.bg, color: sc.text, border: `1px solid ${sc.border}`, lineHeight: 1 }}>
@@ -2090,7 +2065,9 @@ const ProjectList = () => {
                                                     </span>
                                                 </div>
                                                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-                                                    {r.isDuplicate ? (
+                                                    {hasError ? (
+                                                        <span style={{ fontSize: '10px', fontWeight: 700, color: 'rgba(248,113,113,0.85)', letterSpacing: '0.1em' }}>取込しない</span>
+                                                    ) : r.isDuplicate ? (
                                                         <>
                                                             <button onClick={() => setImportRowAction(idx, 'overwrite')} disabled={importing}
                                                                 style={{ padding: '5px 10px', fontSize: '10px', fontWeight: 800, borderRadius: '6px',
@@ -2113,6 +2090,11 @@ const ProjectList = () => {
                                                         <span style={{ fontSize: '10px', fontWeight: 700, color: 'rgba(16,185,129,0.7)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>追加</span>
                                                     )}
                                                 </div>
+                                                {hasError && (
+                                                    <ul style={{ gridColumn: '2 / -1', margin: 0, padding: 0, listStyle: 'none', fontSize: '11px', fontWeight: 600, color: '#f87171', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                                                        {r.errors.map((msg, i) => <li key={i}>{msg}</li>)}
+                                                    </ul>
+                                                )}
                                             </div>
                                         );
                                     })}

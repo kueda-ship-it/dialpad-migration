@@ -430,7 +430,7 @@ export const AppProvider = ({ children }) => {
         setProjects(prev => [projectToAdd, ...prev]);
 
         // Supabase insert
-        await supabase.from('projects').insert([{
+        return await supabase.from('projects').insert([{
             unit_id: id,
             name: newProj.name,
             address: newProj.address || '',
@@ -514,10 +514,9 @@ export const AppProvider = ({ children }) => {
         };
 
         if (targetId) {
-            await supabase.from('projects').update(updateData).eq('id', targetId);
-        } else {
-            await supabase.from('projects').update(updateData).eq('unit_id', originalId);
+            return await supabase.from('projects').update(updateData).eq('id', targetId);
         }
+        return await supabase.from('projects').update(updateData).eq('unit_id', originalId);
     };
 
     /* 現地対応なし かつ マスタ更新済 → 現地に行かずに完了なので「対応済」に確定する */
