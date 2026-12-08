@@ -1274,9 +1274,12 @@ tbody td {
 /* ─── Sticky Table Header ─── */
 .sticky-table-header th {
   position: sticky !important;
-  top: 242px !important; /* header(114) + filter(128) = 242px */
+  /* 絞り込み欄の下端（ProjectList が実測して設定）＋表の枠線 1px = 本来の位置。ここで止めればスクロールしても動かない */
+  top: calc(var(--table-sticky-top, 245px) + 1px) !important;
   z-index: 900 !important;
-  background: #030712 !important; 
+  background: #030712 !important;
+  /* 絞り込み欄との間の 1px に下の行が透けないよう塞ぐ */
+  box-shadow: 0 -2px 0 #030712;
   vertical-align: middle !important;
   padding-top: 10px !important;
   padding-bottom: 10px !important;

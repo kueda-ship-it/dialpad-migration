@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { canEditProjects, hasRole } from '../utils/roles';
@@ -824,6 +824,25 @@ const ProjectList = () => {
 
     const [searchTerm, setSearchTerm] = useState('');
 
+    // 一覧の見出し行は絞り込み欄のすぐ下で止める。高さは画面幅や件数表示で変わるので実測して CSS 変数に入れる
+    const filterPanelRef = useRef(null);
+    useLayoutEffect(() => {
+        const el = filterPanelRef.current;
+        if (!el) return undefined;
+        const update = () => {
+            const top = parseFloat(getComputedStyle(el).top) || 0;
+            document.documentElement.style.setProperty('--table-sticky-top', `${top + el.getBoundingClientRect().height}px`);
+        };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        window.addEventListener('resize', update);
+        return () => {
+            ro.disconnect();
+            window.removeEventListener('resize', update);
+        };
+    }, []);
+
     const updateProjectStatus = useCallback((id, status) => {
         const project = projects.find(p => p.id === id);
         if (status === '対応済') {
@@ -1282,7 +1301,7 @@ const ProjectList = () => {
             <div className="mesh-bg-v13" />
 
             {/* ─── Filter Panel (Sticky beneath Global Header) ────────── */}
-            <div className="filter-panel-sticky">
+            <div className="filter-panel-sticky" ref={filterPanelRef}>
                 <div className="p-5">
                     <div className="flex flex-wrap items-center gap-4">
                         {/* 検索 */}
@@ -1852,7 +1871,7 @@ const ProjectList = () => {
                                 className="absolute inset-0 bg-black/90 backdrop-blur-xl" onClick={() => setIsEditModalOpen(false)} />
                             <motion.div initial={{ scale: 0.92, opacity: 0, y: 24 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.92, opacity: 0, y: 24 }}
                                 transition={{ duration: 0.28, ease: [0.23, 1, 0.32, 1] }}
-                                className="glass-panel w-full max-w-2xl relative z-[1001]" style={{ padding: '2.5rem' }}>
+                                className="glass-panel w-full max-w-2xl relative z-[1001]" style={{ padding: '2.5rem', maxHeight: '90vh', overflowY: 'auto' }}>
 
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '2rem' }}>
                                     <div>
@@ -1980,6 +1999,16 @@ const ProjectList = () => {
                                             </Field>
                                         </div>
 
+                                        <Field label="備考">
+                                            <textarea
+                                                rows={4}
+                                                placeholder="取込の履歴や連絡事項など"
+                                                style={{ ...inputStyle, lineHeight: 1.5, resize: 'vertical', minHeight: '96px' }}
+                                                value={ep?.notes ?? ''}
+                                                onChange={e => setEditingProject({ ...ep, notes: e.target.value })}
+                                            />
+                                        </Field>
+
                                         <div style={{ display: 'flex', gap: '13px' }}>
                                             <button type="submit" style={{
                                                 flex: 1, padding: '13px',
@@ -2031,7 +2060,7 @@ const ProjectList = () => {
                                 initial={{ scale: 0.93, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }}
                                 exit={{ scale: 0.93, opacity: 0, y: 20 }}
                                 transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
-                                className="glass-panel w-full max-w-lg relative z-[1001]" style={{ padding: '2.5rem' }}
+                                className="glass-panel w-full max-w-lg relative z-[1001]" style={{ padding: '2.5rem', maxHeight: '90vh', overflowY: 'auto' }}
                             >
                                 <button className="absolute top-6 right-6 icon-btn hover:bg-white/10" onClick={() => setIsDetailModalOpen(false)}>
                                     <X size={18} />
@@ -2112,6 +2141,22 @@ const ProjectList = () => {
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
                                                 <PhoneOff size={13} style={{ color: dp.line_suspended_date ? '#f472b6' : 'rgba(255,255,255,0.25)' }} />
                                                 <p style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'Outfit, monospace', color: dp.line_suspended_date ? '#f472b6' : 'rgba(255,255,255,0.4)' }}>{dp.line_suspended_date || '未休止'}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div style={{ padding: '14px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '13px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                                            <FileText size={15} style={{ color: 'rgba(255,255,255,0.25)', marginTop: '2px', flexShrink: 0 }} />
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <label style={{ fontSize: '9px', fontWeight: 800, color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.16em' }}>備考</label>
+                                                <p style={{
+                                                    fontSize: '12px', fontWeight: 600, marginTop: '4px', lineHeight: 1.6,
+                                                    color: dp.notes ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.3)',
+                                                    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '160px', overflowY: 'auto',
+                                                }}>
+                                                    {dp.notes || 'なし'}
+                                                </p>
                                             </div>
                                         </div>
                                     </div>
