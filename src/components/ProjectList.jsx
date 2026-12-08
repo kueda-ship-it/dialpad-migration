@@ -216,7 +216,7 @@ const InlineDatePicker = ({ project, canInlineEdit, onDateChange, field = 'suppo
                 ref={btnRef}
                 className="flex items-center rounded-xl gap-2 transition-all h-[38px] border select-none"
                 style={{
-                    minWidth: 160,
+                    minWidth: 148,
                     padding: '0 8px 0 12px',
                     background: effectiveBg,
                     border: `1px solid ${effectiveBorder}`,
@@ -335,9 +335,9 @@ const ProjectRow = React.memo(({
                 </div>
             </td>
             <td className="px-4 py-0.5 align-middle">
-                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', paddingTop: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#fff', letterSpacing: '0.02em' }}>{project.name}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', paddingTop: '6px', minWidth: '112px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#fff', letterSpacing: '0.02em', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{project.name}</div>
                         {project.no_onsite && (
                             <span style={{
                                 display: 'inline-flex', alignItems: 'center', flexShrink: 0,
