@@ -2,13 +2,14 @@ import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { canEditProjects, hasRole } from '../utils/roles';
-import { readProjectsCsv, CsvImportError } from '../utils/csvImport';
+import { FILE_KINDS, exportProjectsCsv, exportProjectsXlsx, readImportFile, ImportFileError } from '../utils/projectFile';
 import { AnimatePresence, motion } from 'framer-motion'; // eslint-disable-line no-unused-vars
 import {
     Search, Calendar, FileCheck,
     Check, Plus, X, ArrowUpDown, ArrowUp, ArrowDown, Edit, Info, ChevronDown, Trash2,
     MapPin, Hash, Cpu, CalendarDays, ShieldCheck, Settings2,
-    Copy, Download, Upload, Minus, ChevronLeft, ChevronRight, PhoneOff, MapPinOff
+    Copy, Download, Upload, Minus, ChevronLeft, ChevronRight, PhoneOff, MapPinOff,
+    FileSpreadsheet, FileText, ArrowRight
 } from 'lucide-react';
 
 /* ─── ステータスカラー定義（システム共通） ──────────────────────────────── */
@@ -498,6 +499,212 @@ const ProjectRow = React.memo(({
 });
 
 
+/* ─── MenuButton（出力・取込の種類を選ぶメニュー） ─────────────────────── */
+const MenuButton = ({ icon, label, title, color, items, disabled = false }) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const rootRef = useRef(null);
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const onPointerDown = (e) => { if (!rootRef.current?.contains(e.target)) setIsOpen(false); };
+        const onKeyDown = (e) => { if (e.key === 'Escape') setIsOpen(false); };
+        document.addEventListener('pointerdown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('pointerdown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [isOpen]);
+    return (
+        <div ref={rootRef} style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+                onClick={() => !disabled && setIsOpen(v => !v)}
+                title={title}
+                disabled={disabled}
+                style={{
+                    display: 'flex', alignItems: 'center', gap: '6px',
+                    padding: '8px 12px 8px 14px', borderRadius: '13px', cursor: disabled ? 'not-allowed' : 'pointer',
+                    background: `rgba(${color},0.07)`, border: `1px solid rgba(${color},0.2)`,
+                    color: `rgb(${color})`, fontSize: '12px', fontWeight: 800, lineHeight: 1.4,
+                    letterSpacing: '0.06em', transition: 'background 0.2s', opacity: disabled ? 0.4 : 1,
+                }}
+                onMouseEnter={e => { if (!disabled) e.currentTarget.style.background = `rgba(${color},0.15)`; }}
+                onMouseLeave={e => { e.currentTarget.style.background = `rgba(${color},0.07)`; }}
+            >
+                {React.createElement(icon, { size: 13 })}
+                {label}
+                <ChevronDown size={13} style={{ transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }} />
+            </button>
+            <AnimatePresence>
+                {isOpen && (
+                    <>
+                        <motion.div
+                            initial={{ opacity: 0, y: -8, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                            transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
+                            className="motion-select-panel-v13"
+                            style={{ right: 'auto', minWidth: '260px', top: 'calc(100% + 8px)' }}
+                        >
+                            {items.map(item => item.section ? (
+                                <div key={item.key} style={{ padding: '8px 12px 4px', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.35)', letterSpacing: '0.12em', lineHeight: 1.4 }}>
+                                    {item.section}
+                                </div>
+                            ) : (
+                                <div
+                                    key={item.key}
+                                    className="motion-option-v13"
+                                    onClick={() => { setIsOpen(false); item.onClick(); }}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '10px', lineHeight: 1.4 }}
+                                >
+                                    {item.icon && <item.icon size={16} style={{ flexShrink: 0, color: item.iconColor }} />}
+                                    <span style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                        <span style={{ color: '#fff' }}>{item.label}</span>
+                                        {item.sub && <span style={{ fontSize: '10px', fontWeight: 600, color: 'rgba(255,255,255,0.45)' }}>{item.sub}</span>}
+                                    </span>
+                                </div>
+                            ))}
+                        </motion.div>
+                    </>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
+
+/* ─── LineImportPreview（回線解約用の取込プレビュー） ───────────────────── */
+const LINE_GRID = '120px 90px minmax(160px, 1fr) 240px 220px 150px';
+const ValueChange = ({ changed, from, to }) => (
+    changed ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, fontFamily: '"BIZ UDGothic","BIZ UDゴシック",monospace', fontSize: '12px', lineHeight: 1.5 }}>
+            <span style={{ color: 'rgba(255,255,255,0.35)', textDecoration: from ? 'line-through' : 'none' }}>{from || '空'}</span>
+            <ArrowRight size={12} style={{ color: 'rgba(255,255,255,0.35)', flexShrink: 0 }} />
+            <span style={{ color: to ? '#60a5fa' : '#f87171', fontWeight: 800 }}>{to || '空'}</span>
+        </div>
+    ) : (
+        <span style={{ fontFamily: '"BIZ UDGothic","BIZ UDゴシック",monospace', fontSize: '12px', color: 'rgba(255,255,255,0.45)', lineHeight: 1.5 }}>{to || '—'}</span>
+    )
+);
+const previewBadge = (bg, color, border) => ({
+    display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800,
+    borderRadius: '6px', background: bg, color, border: `1px solid ${border}`, lineHeight: 1, whiteSpace: 'nowrap',
+});
+const chipStyle = (bg, border, color) => ({ padding: '8px 14px', borderRadius: '10px', background: bg, border: `1px solid ${border}`, fontSize: '12px', fontWeight: 700, color, lineHeight: 1.4 });
+const LineImportPreview = ({ preview, importing, onClose, onSetAction, onSetAll, onExecute }) => {
+    const rows = preview.rows;
+    const count = (a) => rows.filter(r => r.action === a).length;
+    const updateCount = count('update');
+    const skipCount = count('skip');
+    const nochangeCount = count('nochange');
+    const errorCount = count('error');
+    const toggleBtn = (active, activeColor) => ({
+        padding: '5px 10px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', lineHeight: 1.4,
+        background: active ? `rgba(${activeColor},0.2)` : 'rgba(255,255,255,0.03)',
+        border: active ? `1px solid rgba(${activeColor},0.5)` : '1px solid rgba(255,255,255,0.1)',
+        color: active ? `rgb(${activeColor})` : 'rgba(255,255,255,0.55)',
+        cursor: importing ? 'not-allowed' : 'pointer',
+    });
+    return (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-6">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                className="absolute inset-0 bg-black/90 backdrop-blur-xl"
+                onClick={() => !importing && onClose()} />
+            <motion.div initial={{ scale: 0.92, opacity: 0, y: 24 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.92, opacity: 0, y: 24 }}
+                transition={{ duration: 0.28, ease: [0.23, 1, 0.32, 1] }}
+                className="glass-panel w-full max-w-6xl relative z-[1001]"
+                style={{ padding: '2rem', display: 'flex', flexDirection: 'column', maxHeight: '85vh' }}>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+                    <div>
+                        <h2 style={{ fontSize: '24px', fontWeight: 900, color: '#fff', letterSpacing: '-0.02em', lineHeight: 1.4 }}>
+                            回線解約用 取込 <span style={{ color: '#3b82f6' }}>プレビュー</span>
+                        </h2>
+                        <p style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', fontWeight: 700, marginTop: '6px', lineHeight: 1.5 }}>
+                            {preview.fileName}（{preview.format}）— 回線番号と休止日だけを更新します。物件の追加・ほかの項目の変更はしません
+                        </p>
+                    </div>
+                    <button className="icon-btn hover:bg-white/10" onClick={() => !importing && onClose()} disabled={importing}><X size={18} /></button>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+                    <div style={chipStyle('rgba(255,255,255,0.04)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.85)')}>合計 <span style={{ color: '#fff', fontSize: '14px' }}>{rows.length}</span> 件</div>
+                    <div style={chipStyle('rgba(59,130,246,0.1)', 'rgba(59,130,246,0.3)', '#60a5fa')}>更新 <span style={{ fontSize: '14px' }}>{updateCount}</span> 件</div>
+                    {skipCount > 0 && <div style={chipStyle('rgba(255,255,255,0.03)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.7)')}>スキップ <span style={{ fontSize: '14px' }}>{skipCount}</span> 件</div>}
+                    <div style={chipStyle('rgba(255,255,255,0.03)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.45)')}>変更なし <span style={{ fontSize: '14px' }}>{nochangeCount}</span> 件</div>
+                    {errorCount > 0 && <div style={chipStyle('rgba(239,68,68,0.12)', 'rgba(239,68,68,0.4)', '#f87171')}>エラー <span style={{ fontSize: '14px' }}>{errorCount}</span> 件（取込しません）</div>}
+                    {(updateCount + skipCount) > 1 && (
+                        <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px' }}>
+                            <button onClick={() => onSetAll('update')} disabled={importing} style={toggleBtn(false, '96,165,250')}>全て更新</button>
+                            <button onClick={() => onSetAll('skip')} disabled={importing} style={toggleBtn(false, '255,255,255')}>全てスキップ</button>
+                        </div>
+                    )}
+                </div>
+
+                <div style={{ flex: 1, overflow: 'auto', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', background: 'rgba(0,0,0,0.2)' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: LINE_GRID, gap: '10px', padding: '10px 14px', position: 'sticky', top: 0, zIndex: 1, background: 'rgba(20,20,30,0.95)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.4)', letterSpacing: '0.12em', lineHeight: 1.4 }}>
+                        <div>状態</div>
+                        <div>号機ID</div>
+                        <div>物件名</div>
+                        <div>回線番号</div>
+                        <div>休止日</div>
+                        <div style={{ textAlign: 'right' }}>処理</div>
+                    </div>
+                    {rows.map((r, idx) => {
+                        const isError = r.action === 'error';
+                        const isNoChange = r.action === 'nochange';
+                        const isSkip = r.action === 'skip';
+                        return (
+                            <div key={idx} style={{
+                                display: 'grid', gridTemplateColumns: LINE_GRID, gap: '6px 10px', padding: '10px 14px', alignItems: 'center',
+                                borderBottom: '1px solid rgba(255,255,255,0.04)',
+                                opacity: (isNoChange || isSkip) ? 0.5 : 1,
+                                background: isError ? 'rgba(239,68,68,0.06)' : 'transparent',
+                            }}>
+                                <div>
+                                    {isError ? <span style={previewBadge('rgba(239,68,68,0.15)', '#f87171', 'rgba(239,68,68,0.4)')}>{r.where}</span>
+                                        : isNoChange ? <span style={previewBadge('rgba(255,255,255,0.04)', 'rgba(255,255,255,0.5)', 'rgba(255,255,255,0.12)')}>変更なし</span>
+                                        : <span style={previewBadge('rgba(59,130,246,0.13)', '#60a5fa', 'rgba(59,130,246,0.35)')}>変更あり</span>}
+                                </div>
+                                <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', fontFamily: '"BIZ UDGothic","BIZ UDゴシック",monospace', overflowWrap: 'anywhere', lineHeight: 1.5 }}>{r.unit_id || '—'}</div>
+                                <div style={{ fontSize: '12px', fontWeight: 600, color: 'rgba(255,255,255,0.85)', overflowWrap: 'anywhere', lineHeight: 1.5, minWidth: 0 }}>
+                                    {r.existing?.name || r.name || <span style={{ color: 'rgba(255,255,255,0.3)' }}>—</span>}
+                                </div>
+                                <div style={{ minWidth: 0 }}>{!isError && <ValueChange changed={r.phoneChanged} from={r.curPhone} to={r.phone} />}</div>
+                                <div style={{ minWidth: 0 }}>{!isError && <ValueChange changed={r.dateChanged} from={r.curDate} to={r.line_suspended_date} />}</div>
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                                    {isError ? <span style={{ fontSize: '10px', fontWeight: 700, color: 'rgba(248,113,113,0.85)', letterSpacing: '0.1em' }}>取込しない</span>
+                                        : isNoChange ? <span style={{ fontSize: '10px', fontWeight: 700, color: 'rgba(255,255,255,0.35)' }}>—</span>
+                                        : (
+                                            <>
+                                                <button onClick={() => onSetAction(idx, 'update')} disabled={importing} style={toggleBtn(r.action === 'update', '96,165,250')}>更新</button>
+                                                <button onClick={() => onSetAction(idx, 'skip')} disabled={importing} style={toggleBtn(r.action === 'skip', '255,255,255')}>スキップ</button>
+                                            </>
+                                        )}
+                                </div>
+                                {(r.errors.length > 0 || r.warnings.length > 0) && (
+                                    <ul style={{ gridColumn: '2 / -1', margin: 0, padding: 0, listStyle: 'none', fontSize: '11px', fontWeight: 600, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                                        {r.errors.map((msg, i) => <li key={`e${i}`} style={{ color: '#f87171' }}>{msg}</li>)}
+                                        {r.warnings.map((msg, i) => <li key={`w${i}`} style={{ color: '#f59e0b' }}>{msg}</li>)}
+                                    </ul>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: '1.25rem', gap: '10px' }}>
+                    <button onClick={onClose} disabled={importing}
+                        style={{ padding: '10px 20px', fontSize: '12px', fontWeight: 800, borderRadius: '10px', lineHeight: 1.4, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.85)', cursor: importing ? 'not-allowed' : 'pointer' }}>
+                        キャンセル
+                    </button>
+                    <button onClick={onExecute} disabled={importing || updateCount === 0}
+                        className="premium-btn-primary"
+                        style={{ padding: '10px 24px', fontSize: '12px', fontWeight: 800, lineHeight: 1.4, opacity: (importing || updateCount === 0) ? 0.5 : 1, cursor: (importing || updateCount === 0) ? 'not-allowed' : 'pointer' }}>
+                        {importing ? '更新中...' : `${updateCount}件を更新`}
+                    </button>
+                </div>
+            </motion.div>
+        </div>
+    );
+};
+
 /* ─── GlassDropdown ─────────────────────────────────────────────────────── */
 const GlassDropdown = ({ value, onChange, options, labelPrefix = '', disabled = false, useStatusColor = false, isWarning = false }) => {
     const [isOpen, setIsOpen] = useState(false);
@@ -610,7 +817,7 @@ const ProjectList = () => {
         licenseCount, licenseRemaining, setLicenseCount,
         user,
         addProject, updateProject, deleteProject,
-        fetchProjects,
+        fetchProjects, updateProjectLineInfo,
     } = useApp();
 
     const [searchTerm, setSearchTerm] = useState('');
@@ -800,56 +1007,84 @@ const ProjectList = () => {
     // フィルター変更時はページ1に戻す
     React.useEffect(() => { setCurrentPage(1); }, [searchTerm, statusFilter, masterFilter, lineSuspendedFilter, hikariFilter, onsiteFilter]);
 
-    /* ─── CSV Export ── */
-    const exportCSV = () => {
-        const BOM = '﻿';
-        const headers = ['号機ID', '物件名', '住所', '電話番号', 'ステータス', 'メンテ月', '対応日', 'マスタ更新', 'ロッカータイプ', '備考', '電話休止日', '現地対応'];
-        const rows = filteredProjects.map(p => [
-            p.id, p.name, p.address || '', p.phone || '',
-            p.status || '', p.maintenance_month || '', p.support_date || '',
-            p.master_update_done ? '完了' : '未完了',
-            p.locker_type || '', p.notes || '',
-            p.line_suspended_date || '',
-            p.no_onsite ? '現地なし' : '現地あり',
-        ]);
-        const csv = BOM + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = `projects_${new Date().toISOString().slice(0,10)}.csv`;
-        a.click(); URL.revokeObjectURL(url);
+    /* ─── Export ── */
+    const exportFile = async (kind, format) => {
+        try {
+            if (format === 'xlsx') await exportProjectsXlsx(filteredProjects, kind);
+            else exportProjectsCsv(filteredProjects, kind);
+        } catch (err) {
+            alert(`出力に失敗しました: ${err.message || err}`);
+        }
     };
+    const exportMenuItems = Object.entries(FILE_KINDS).flatMap(([kind, def]) => [
+        { key: `${kind}-section`, section: def.label },
+        { key: `${kind}-csv`, label: 'CSV', sub: '1つのファイルにまとめて出力', icon: FileText, iconColor: '#10b981', onClick: () => exportFile(kind, 'csv') },
+        { key: `${kind}-xlsx`, label: 'Excel', sub: '「関東」「関東以外」のシートに分けて出力', icon: FileSpreadsheet, iconColor: '#10b981', onClick: () => exportFile(kind, 'xlsx') },
+    ]);
 
-    /* ─── CSV Import ── */
+    /* ─── Import ── */
     const importFileRef = useRef(null);
+    const importKindRef = useRef('full');
     const [importPreview, setImportPreview] = useState(null);
     const [importing, setImporting] = useState(false);
-    const handleImportCSV = async (e) => {
+    const openImport = (kind) => {
+        importKindRef.current = kind;
+        importFileRef.current?.click();
+    };
+    const importMenuItems = Object.entries(FILE_KINDS).map(([kind, def]) => ({
+        key: kind,
+        label: def.label,
+        sub: kind === 'line' ? '登録済みの号機の回線番号・休止日だけを更新' : '物件の追加・上書き（CSV / Excel）',
+        icon: kind === 'line' ? PhoneOff : FileSpreadsheet,
+        iconColor: '#60a5fa',
+        onClick: () => openImport(kind),
+    }));
+    const findExisting = (unitId) => projects.find(p => p.unit_id === unitId || p.id === unitId) || null;
+    const buildLinePreviewRow = (r) => {
+        const existing = r.unit_id ? findExisting(r.unit_id) : null;
+        const errors = [...r.errors];
+        if (!errors.length && !existing) errors.push('アプリに登録されていない号機IDです（回線解約用では物件を追加できません）');
+        if (errors.length) return { ...r, errors, existing, warnings: [], action: 'error' };
+        const curPhone = existing.phone || '';
+        const curDate = existing.line_suspended_date || '';
+        const phoneChanged = r.phone !== curPhone;
+        const dateChanged = r.line_suspended_date !== curDate;
+        const warnings = [];
+        if (r.name && r.name !== existing.name) warnings.push(`物件名がアプリの登録（${existing.name}）と違います。物件名は変更しません`);
+        if (phoneChanged && !r.phone) warnings.push('回線番号が空なので、登録済みの回線番号を消します');
+        return {
+            ...r, errors, existing, warnings, curPhone, curDate, phoneChanged, dateChanged,
+            action: (phoneChanged || dateChanged) ? 'update' : 'nochange',
+        };
+    };
+    const handleImportFile = async (e) => {
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file) return;
+        const kind = importKindRef.current;
         let result;
         try {
-            result = await readProjectsCsv(file);
+            result = await readImportFile(file, kind);
         } catch (err) {
-            alert(err instanceof CsvImportError ? `取り込めません\n\n${err.message}` : `CSVの読み込みに失敗しました: ${err.message || err}`);
+            alert(err instanceof ImportFileError ? `取り込めません\n\n${err.message}` : `ファイルの読み込みに失敗しました: ${err.message || err}`);
             return;
         }
-        const rows = result.rows.map(r => {
-            const existing = projects.find(p => p.unit_id === r.unit_id || p.id === r.unit_id) || null;
-            const hasError = r.errors.length > 0;
-            return {
-                ...r,
-                isDuplicate: !!existing,
-                existing,
-                action: hasError ? 'error' : (existing ? 'skip' : 'add'),
-            };
-        });
-        setImportPreview({ fileName: file.name, encoding: result.encoding, rows });
+        const rows = kind === 'line'
+            ? result.rows.map(buildLinePreviewRow)
+            : result.rows.map(r => {
+                const existing = findExisting(r.unit_id);
+                return {
+                    ...r,
+                    isDuplicate: !!existing,
+                    existing,
+                    action: r.errors.length ? 'error' : (existing ? 'skip' : 'add'),
+                };
+            });
+        setImportPreview({ kind, fileName: file.name, format: result.format, rows });
     };
     const setImportRowAction = (idx, action) => {
         setImportPreview(prev => {
-            if (!prev || prev.rows[idx].action === 'error') return prev;
+            if (!prev || ['error', 'nochange'].includes(prev.rows[idx].action)) return prev;
             const rows = prev.rows.slice();
             rows[idx] = { ...rows[idx], action };
             return { ...prev, rows };
@@ -866,40 +1101,49 @@ const ProjectList = () => {
         promise,
         new Promise((_, reject) => setTimeout(() => reject(new Error('タイムアウトしました（15秒）')), ms)),
     ]);
+    const IMPORT_APPLY_ACTIONS = ['add', 'overwrite', 'update'];
     const executeImport = async () => {
         if (!importPreview || importing) return;
         setImporting(true);
+        const isLine = importPreview.kind === 'line';
         let added = 0, updated = 0, skipped = 0;
         const failures = [];
         try {
             for (const r of importPreview.rows) {
-                if (r.action === 'skip' || r.action === 'error') { skipped++; continue; }
-                const payload = {
-                    unit_id: r.unit_id,
-                    name: r.name,
-                    address: r.address,
-                    phone: r.phone,
-                    status: r.status,
-                    maintenance_month: r.maintenance_month,
-                    support_date: r.support_date,
-                    line_suspended_date: r.line_suspended_date,
-                    master_update_done: r.master_update_done,
-                    locker_type: r.locker_type,
-                    notes: r.notes,
-                    no_onsite: r.no_onsite,
-                };
+                if (!IMPORT_APPLY_ACTIONS.includes(r.action)) { skipped++; continue; }
                 try {
-                    const res = (r.action === 'overwrite' && r.existing)
-                        ? await withTimeout(updateProject({ original_id: r.existing.id, id: r.unit_id, ...payload }))
-                        : await withTimeout(addProject(payload));
+                    let res;
+                    if (isLine) {
+                        res = await withTimeout(updateProjectLineInfo(r.existing.uuid, { phone: r.phone, line_suspended_date: r.line_suspended_date }));
+                    } else {
+                        const payload = {
+                            unit_id: r.unit_id,
+                            name: r.name,
+                            address: r.address,
+                            phone: r.phone,
+                            status: r.status,
+                            maintenance_month: r.maintenance_month,
+                            support_date: r.support_date,
+                            line_suspended_date: r.line_suspended_date,
+                            master_update_done: r.master_update_done,
+                            locker_type: r.locker_type,
+                            notes: r.notes,
+                            no_onsite: r.no_onsite,
+                        };
+                        res = (r.action === 'overwrite' && r.existing)
+                            ? await withTimeout(updateProject({ original_id: r.existing.id, id: r.unit_id, ...payload }))
+                            : await withTimeout(addProject(payload));
+                    }
                     if (res?.error) throw res.error;
-                    if (r.action === 'overwrite') updated++; else added++;
+                    if (r.action === 'add') added++; else updated++;
                 } catch (err) {
-                    failures.push(`${r.line}行目（${r.unit_id}）: ${err.message || err}`);
+                    failures.push(`${r.where}（${r.unit_id}）: ${err.message || err}`);
                 }
             }
             setImportPreview(null);
-            const summary = `追加: ${added}件\n  上書: ${updated}件\n  スキップ: ${skipped}件`;
+            const summary = isLine
+                ? `更新: ${updated}件\n  スキップ・変更なし: ${skipped}件`
+                : `追加: ${added}件\n  上書: ${updated}件\n  スキップ: ${skipped}件`;
             if (failures.length) {
                 const more = failures.length > 10 ? `\n…ほか${failures.length - 10}件` : '';
                 alert(`取込を終えましたが、${failures.length}件が保存できませんでした\n  ${summary}\n\n${failures.slice(0, 10).join('\n')}${more}`);
@@ -1123,41 +1367,9 @@ const ProjectList = () => {
                             </div>
                         )}
 
-                        {/* CSV出力 */}
-                        <button
-                            onClick={exportCSV}
-                            title="CSV出力"
-                            style={{
-                                display: 'flex', alignItems: 'center', gap: '6px',
-                                padding: '8px 14px', borderRadius: '13px', cursor: 'pointer',
-                                background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.2)',
-                                color: '#10b981', fontSize: '12px', fontWeight: 800,
-                                letterSpacing: '0.06em', transition: 'all 0.2s', flexShrink: 0,
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = 'rgba(16,185,129,0.15)'; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = 'rgba(16,185,129,0.07)'; }}
-                        >
-                            <Download size={13} />
-                            CSV
-                        </button>
-                        {/* CSV取込 */}
-                        <input type="file" accept=".csv" ref={importFileRef} style={{ display: 'none' }} onChange={handleImportCSV} />
-                        <button
-                            onClick={() => importFileRef.current?.click()}
-                            title="CSV取込"
-                            style={{
-                                display: 'flex', alignItems: 'center', gap: '6px',
-                                padding: '8px 14px', borderRadius: '13px', cursor: 'pointer',
-                                background: 'rgba(59,130,246,0.07)', border: '1px solid rgba(59,130,246,0.2)',
-                                color: '#60a5fa', fontSize: '12px', fontWeight: 800,
-                                letterSpacing: '0.06em', transition: 'all 0.2s', flexShrink: 0,
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = 'rgba(59,130,246,0.15)'; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = 'rgba(59,130,246,0.07)'; }}
-                        >
-                            <Upload size={13} />
-                            CSV取込
-                        </button>
+                        <MenuButton icon={Download} label="出力" title="表示中の物件を出力" color="16,185,129" items={exportMenuItems} />
+                        <input type="file" accept=".csv,.xlsx" ref={importFileRef} style={{ display: 'none' }} onChange={handleImportFile} />
+                        <MenuButton icon={Upload} label="取込" title={isViewOnly ? '閲覧のみの権限では取込できません' : 'CSV / Excel を取込'} color="96,165,250" items={importMenuItems} disabled={isViewOnly} />
                         <div className="ml-auto flex items-center gap-4">
                             <button
                                 className="btn-add-rich-v10 group flex-shrink-0"
@@ -1946,7 +2158,17 @@ const ProjectList = () => {
             {/* ─── CSV Import Preview Modal ─────────────────────────────── */}
             {createPortal(
             <AnimatePresence>
-                {importPreview && (() => {
+                {importPreview?.kind === 'line' ? (
+                    <LineImportPreview
+                        key="line-preview"
+                        preview={importPreview}
+                        importing={importing}
+                        onClose={() => setImportPreview(null)}
+                        onSetAction={setImportRowAction}
+                        onSetAll={(action) => setImportPreview(prev => prev && ({ ...prev, rows: prev.rows.map(r => ['update', 'skip'].includes(r.action) ? { ...r, action } : r) }))}
+                        onExecute={executeImport}
+                    />
+                ) : importPreview && (() => {
                     const rows = importPreview.rows;
                     const errorCount = rows.filter(r => r.action === 'error').length;
                     const dupCount = rows.filter(r => r.isDuplicate && r.action !== 'error').length;
@@ -1968,10 +2190,10 @@ const ProjectList = () => {
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
                                     <div>
                                         <h2 style={{ fontSize: '24px', fontWeight: 900, color: '#fff', letterSpacing: '-0.02em' }}>
-                                            CSV取込 <span style={{ color: '#3b82f6' }}>プレビュー</span>
+                                            全項目 取込 <span style={{ color: '#3b82f6' }}>プレビュー</span>
                                         </h2>
                                         <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.18em', marginTop: '6px' }}>
-                                            {importPreview.fileName}（{importPreview.encoding}）— 内容を確認してから取込してください
+                                            {importPreview.fileName}（{importPreview.format}）— 内容を確認してから取込してください
                                         </p>
                                     </div>
                                     <button className="icon-btn hover:bg-white/10" onClick={() => !importing && setImportPreview(null)} disabled={importing}><X size={18} /></button>
@@ -2020,7 +2242,7 @@ const ProjectList = () => {
 
                                 {/* Row list */}
                                 <div style={{ flex: 1, overflowY: 'auto', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', background: 'rgba(0,0,0,0.2)' }}>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '110px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '10px', padding: '10px 14px', position: 'sticky', top: 0, background: 'rgba(20,20,30,0.95)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '120px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '10px', padding: '10px 14px', position: 'sticky', top: 0, background: 'rgba(20,20,30,0.95)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', fontWeight: 800, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.12em' }}>
                                         <div>状態</div>
                                         <div>号機ID</div>
                                         <div>物件名</div>
@@ -2034,7 +2256,7 @@ const ProjectList = () => {
                                         const skipping = r.action === 'skip';
                                         return (
                                             <div key={idx} style={{
-                                                display: 'grid', gridTemplateColumns: '110px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '10px',
+                                                display: 'grid', gridTemplateColumns: '120px 110px minmax(160px, 1fr) 120px 120px 200px', gap: '6px 10px',
                                                 padding: '10px 14px', alignItems: 'center',
                                                 borderBottom: '1px solid rgba(255,255,255,0.04)',
                                                 opacity: skipping ? 0.45 : 1,
@@ -2042,8 +2264,8 @@ const ProjectList = () => {
                                             }}>
                                                 <div>
                                                     {hasError ? (
-                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.4)', lineHeight: 1 }}>
-                                                            {r.line}行目
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.4)', lineHeight: 1, whiteSpace: 'nowrap' }}>
+                                                            {r.where}
                                                         </span>
                                                     ) : r.isDuplicate ? (
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: 24, padding: '0 8px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', background: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.35)', lineHeight: 1 }}>

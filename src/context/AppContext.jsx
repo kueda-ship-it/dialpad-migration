@@ -519,6 +519,17 @@ export const AppProvider = ({ children }) => {
         return await supabase.from('projects').update(updateData).eq('unit_id', originalId);
     };
 
+    /* 回線解約用の取込: 回線番号・休止日だけを書き換える */
+    const updateProjectLineInfo = async (uuid, { phone, line_suspended_date }) => {
+        const patch = { phone_number: phone, line_suspended_date: line_suspended_date || null };
+        const res = await supabase.from('projects').update(patch).eq('id', uuid).select('id');
+        if (res.error) return res;
+        // RLS で弾かれると error なしで 0 件になる
+        if (!res.data?.length) return { error: new Error('更新できませんでした（権限がないか、物件が見つかりません）') };
+        setProjects(prev => prev.map(p => p.uuid === uuid ? { ...p, phone, line_suspended_date: line_suspended_date || null } : p));
+        return res;
+    };
+
     /* 現地対応なし かつ マスタ更新済 → 現地に行かずに完了なので「対応済」に確定する */
     const confirmRemoteCompletion = async (project, { no_onsite, master_update_done }) => {
         if (!no_onsite || !master_update_done) return;
@@ -640,6 +651,7 @@ export const AppProvider = ({ children }) => {
             updateProjectStatus,
             updateProjectField,
             updateProject,
+            updateProjectLineInfo,
             toggleMasterUpdate,
             toggleNoOnsite,
             addProject,
