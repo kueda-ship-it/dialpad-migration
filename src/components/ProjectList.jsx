@@ -594,6 +594,7 @@ const LineImportPreview = ({ preview, importing, onClose, onSetAction, onSetAll,
     const skipCount = count('skip');
     const nochangeCount = count('nochange');
     const errorCount = count('error');
+    const clearCount = rows.filter(r => r.action === 'update' && r.clearsDate).length;
     const toggleBtn = (active, activeColor) => ({
         padding: '5px 10px', fontSize: '10px', fontWeight: 800, borderRadius: '6px', lineHeight: 1.4,
         background: active ? `rgba(${activeColor},0.2)` : 'rgba(255,255,255,0.03)',
@@ -628,6 +629,7 @@ const LineImportPreview = ({ preview, importing, onClose, onSetAction, onSetAll,
                     <div style={chipStyle('rgba(59,130,246,0.1)', 'rgba(59,130,246,0.3)', '#60a5fa')}>更新 <span style={{ fontSize: '14px' }}>{updateCount}</span> 件</div>
                     {skipCount > 0 && <div style={chipStyle('rgba(255,255,255,0.03)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.7)')}>スキップ <span style={{ fontSize: '14px' }}>{skipCount}</span> 件</div>}
                     <div style={chipStyle('rgba(255,255,255,0.03)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.45)')}>変更なし <span style={{ fontSize: '14px' }}>{nochangeCount}</span> 件</div>
+                    {clearCount > 0 && <div style={chipStyle('rgba(245,158,11,0.12)', 'rgba(245,158,11,0.4)', '#f59e0b')}>休止日を削除 <span style={{ fontSize: '14px' }}>{clearCount}</span> 件</div>}
                     {errorCount > 0 && <div style={chipStyle('rgba(239,68,68,0.12)', 'rgba(239,68,68,0.4)', '#f87171')}>エラー <span style={{ fontSize: '14px' }}>{errorCount}</span> 件（取込しません）</div>}
                     {(updateCount + skipCount) > 1 && (
                         <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px' }}>
@@ -1039,6 +1041,7 @@ const ProjectList = () => {
         iconColor: '#60a5fa',
         onClick: () => openImport(kind),
     }));
+    const FULL_CLEARABLE_FIELDS = [['address', '住所'], ['phone', '電話番号'], ['maintenance_month', 'メンテ月'], ['support_date', '対応日'], ['locker_type', 'ロッカータイプ'], ['notes', '備考'], ['line_suspended_date', '電話休止日']];
     const findExisting = (unitId) => projects.find(p => p.unit_id === unitId || p.id === unitId) || null;
     const buildLinePreviewRow = (r) => {
         const existing = r.unit_id ? findExisting(r.unit_id) : null;
@@ -1051,9 +1054,12 @@ const ProjectList = () => {
         const dateChanged = r.line_suspended_date !== curDate;
         const warnings = [];
         if (r.name && r.name !== existing.name) warnings.push(`物件名がアプリの登録（${existing.name}）と違います。物件名は変更しません`);
-        if (phoneChanged && !r.phone) warnings.push('回線番号が空なので、登録済みの回線番号を消します');
+        if (phoneChanged && !r.phone) warnings.push(`回線番号が空欄なので、登録済みの回線番号（${curPhone}）を削除します`);
+        const clearsDate = dateChanged && !r.line_suspended_date;
+        if (clearsDate) warnings.push(`休止日が空欄なので、登録済みの休止日（${curDate}）を削除します`);
         return {
-            ...r, errors, existing, warnings, curPhone, curDate, phoneChanged, dateChanged,
+            ...r, errors, existing, warnings, curPhone, curDate, phoneChanged, dateChanged, clearsDate,
+            clearedFields: [...(phoneChanged && !r.phone ? ['回線番号'] : []), ...(clearsDate ? ['休止日'] : [])],
             action: (phoneChanged || dateChanged) ? 'update' : 'nochange',
         };
     };
@@ -1073,8 +1079,12 @@ const ProjectList = () => {
             ? result.rows.map(buildLinePreviewRow)
             : result.rows.map(r => {
                 const existing = findExisting(r.unit_id);
+                const clearedFields = existing
+                    ? FULL_CLEARABLE_FIELDS.filter(([key]) => String(existing[key] ?? '').trim() !== '' && !r[key]).map(([, label]) => label)
+                    : [];
                 return {
                     ...r,
+                    clearedFields,
                     isDuplicate: !!existing,
                     existing,
                     action: r.errors.length ? 'error' : (existing ? 'skip' : 'add'),
@@ -1104,6 +1114,14 @@ const ProjectList = () => {
     const IMPORT_APPLY_ACTIONS = ['add', 'overwrite', 'update'];
     const executeImport = async () => {
         if (!importPreview || importing) return;
+        const clearing = importPreview.rows.filter(r => IMPORT_APPLY_ACTIONS.includes(r.action) && r.clearedFields?.length);
+        if (clearing.length) {
+            const counts = {};
+            clearing.forEach(r => r.clearedFields.forEach(f => { counts[f] = (counts[f] || 0) + 1; }));
+            const lines = Object.entries(counts).map(([f, n]) => `・${f}: ${n}件`).join('\n');
+            const ok = window.confirm(`空欄で取り込む項目があります。次の項目は、登録済みの値が削除されます。\n\n${lines}\n\nこのまま取り込みますか？`);
+            if (!ok) return;
+        }
         setImporting(true);
         const isLine = importPreview.kind === 'line';
         let added = 0, updated = 0, skipped = 0;
@@ -2316,6 +2334,11 @@ const ProjectList = () => {
                                                     <ul style={{ gridColumn: '2 / -1', margin: 0, padding: 0, listStyle: 'none', fontSize: '11px', fontWeight: 600, color: '#f87171', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
                                                         {r.errors.map((msg, i) => <li key={i}>{msg}</li>)}
                                                     </ul>
+                                                )}
+                                                {!hasError && r.action === 'overwrite' && r.clearedFields.length > 0 && (
+                                                    <div style={{ gridColumn: '2 / -1', fontSize: '11px', fontWeight: 600, color: '#f59e0b', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                                                        空欄のため、上書きすると登録済みの値を削除します: {r.clearedFields.join('・')}
+                                                    </div>
                                                 )}
                                             </div>
                                         );

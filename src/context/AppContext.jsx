@@ -443,6 +443,7 @@ export const AppProvider = ({ children }) => {
             line_suspended_date: newProj.line_suspended_date ? newProj.line_suspended_date.replace(/\//g, '-') : null,
             master_update_done: newProj.master_update_done || false,
             no_onsite: newProj.no_onsite || false,
+            notes: newProj.notes || null,
         }]);
     };
 
@@ -512,6 +513,8 @@ export const AppProvider = ({ children }) => {
             master_update_done: updatedProject.master_update_done || false,
             no_onsite: !!updatedProject.no_onsite,
         };
+        // 備考は編集画面に欄が無いので、値を渡されたときだけ書き換える
+        if (updatedProject.notes !== undefined) updateData.notes = updatedProject.notes || null;
 
         if (targetId) {
             return await supabase.from('projects').update(updateData).eq('id', targetId);
