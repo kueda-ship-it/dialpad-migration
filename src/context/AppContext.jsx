@@ -495,7 +495,7 @@ export const AppProvider = ({ children }) => {
         const project = projects.find(p => p.id === originalId);
 
         setProjects(prev => prev.map(p =>
-            p.id === originalId ? { ...updatedProject, id: updatedProject.id, uuid: p.uuid } : p
+            p.id === originalId ? { ...p, ...updatedProject, id: updatedProject.id, uuid: p.uuid } : p
         ));
 
         const targetId = project?.uuid || null;
@@ -506,15 +506,17 @@ export const AppProvider = ({ children }) => {
             phone_number: updatedProject.phone,
             maintenance_month: updatedProject.maintenance_month,
             locker_type: updatedProject.locker_type || '',
-            line_type: updatedProject.line_type || '',
             status: updatedProject.status,
             support_date: updatedProject.support_date ? updatedProject.support_date.replace(/\//g, '-') : null,
             line_suspended_date: updatedProject.line_suspended_date ? updatedProject.line_suspended_date.replace(/\//g, '-') : null,
             master_update_done: updatedProject.master_update_done || false,
             no_onsite: !!updatedProject.no_onsite,
         };
-        // 備考は編集画面に欄が無いので、値を渡されたときだけ書き換える
+        // 備考・回線区分の項目は、値を渡されたときだけ書き換える（取込では渡さない）
         if (updatedProject.notes !== undefined) updateData.notes = updatedProject.notes || null;
+        if (updatedProject.line_type !== undefined) updateData.line_type = updatedProject.line_type || '';
+        if (updatedProject.hikari_collab !== undefined) updateData.hikari_collab = !!updatedProject.hikari_collab;
+        if (updatedProject.carrier !== undefined) updateData.carrier = updatedProject.carrier || null;
 
         if (targetId) {
             return await supabase.from('projects').update(updateData).eq('id', targetId);

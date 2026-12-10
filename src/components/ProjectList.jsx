@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useCallback, useEffect, useLayoutEffe
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { canEditProjects, hasRole } from '../utils/roles';
-import { FILE_KINDS, exportProjectsCsv, exportProjectsXlsx, readImportFile, ImportFileError } from '../utils/projectFile';
+import { FILE_KINDS, LINE_CATEGORIES, LINE_CATEGORY_CHOICES, lineCategoryOf, lineFieldsFor, exportProjectsCsv, exportProjectsXlsx, readImportFile, ImportFileError } from '../utils/projectFile';
 import { AnimatePresence, motion } from 'framer-motion'; // eslint-disable-line no-unused-vars
 import {
     Search, Calendar, FileCheck,
@@ -12,7 +12,29 @@ import {
     FileSpreadsheet, FileText, ArrowRight
 } from 'lucide-react';
 
+/* ─── 回線区分のバッジ ─────────────────────────────────────────────────── */
+const LINE_CATEGORY_COLORS = {
+    'フルタイム光': '56,189,248',
+    '光単独': '129,140,248',
+    'ソフトバンク': '232,121,249',
+    'アナログ': '148,163,184',
+    '未登録': '100,116,139',
+};
+
+const LineCategoryBadge = ({ category }) => {
+    const rgb = LINE_CATEGORY_COLORS[category];
+    return (
+        <span style={{
+            display: 'inline-flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+            height: '28px', boxSizing: 'border-box', padding: '0 10px', borderRadius: '8px', lineHeight: 1,
+            fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap',
+            color: `rgb(${rgb})`, background: `rgba(${rgb},0.1)`, border: `1px solid rgba(${rgb},0.3)`,
+        }}>{category}</span>
+    );
+};
+
 /* ─── ステータスカラー定義（システム共通） ──────────────────────────────── */
+const STATUS_OPTIONS = ['未対応', '対応予定', '対応済', 'リスケ'];
 const STATUS_COLORS = {
     '対応済': { bg: 'rgba(16,185,129,0.13)', border: 'rgba(16,185,129,0.4)', text: '#10b981', dot: 'rgba(16,185,129,0.9)' },
     '対応予定': { bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.38)', text: '#f59e0b', dot: 'rgba(245,158,11,0.9)' },
@@ -346,14 +368,6 @@ const ProjectRow = React.memo(({
                                 color: '#fbbf24', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)',
                             }}>遠隔</span>
                         )}
-                        {project.hikari_collab && (
-                            <span style={{
-                                display: 'inline-flex', alignItems: 'center', flexShrink: 0,
-                                padding: '2px 6px', borderRadius: '5px', lineHeight: 1,
-                                fontSize: '9px', fontWeight: 800, letterSpacing: '0.06em',
-                                color: '#38bdf8', background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.25)',
-                            }}>光コラボ</span>
-                        )}
                         <button
                             onClick={e => { e.stopPropagation(); copyToClipboard(project.name, 'name-' + project.id); }}
                             title="物件名をコピー"
@@ -373,7 +387,10 @@ const ProjectRow = React.memo(({
                 </div>
             </td>
             <td className="px-4 py-0.5 nowrap-v12 text-center align-middle">
-                <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'Outfit, monospace', letterSpacing: '0.1em', color: 'rgba(0,242,255,0.85)' }}>{project.phone || '---'}</span>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', padding: '6px 0' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 800, fontFamily: 'Outfit, monospace', letterSpacing: '0.1em', color: 'rgba(0,242,255,0.85)' }}>{project.phone || '---'}</span>
+                    <LineCategoryBadge category={lineCategoryOf(project)} />
+                </div>
             </td>
             <td className="px-3 py-0.5 text-center align-middle">
                 {project.maintenance_month
@@ -708,7 +725,7 @@ const LineImportPreview = ({ preview, importing, onClose, onSetAction, onSetAll,
 };
 
 /* ─── GlassDropdown ─────────────────────────────────────────────────────── */
-const GlassDropdown = ({ value, onChange, options, labelPrefix = '', disabled = false, useStatusColor = false, isWarning = false }) => {
+const GlassDropdown = ({ value, onChange, options, labelPrefix = '', disabled = false, useStatusColor = false, isWarning = false, triggerStyle = null }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [dropUp, setDropUp] = useState(false);
     const triggerRef = useRef(null);
@@ -737,7 +754,7 @@ const GlassDropdown = ({ value, onChange, options, labelPrefix = '', disabled = 
             <div
                 ref={triggerRef}
                 className={`motion-select-trigger-v13 active-click ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                style={sc ? { background: sc.bg, borderColor: sc.border, color: textColor } : { color: textColor }}
+                style={{ ...triggerStyle, ...(sc ? { background: sc.bg, borderColor: sc.border, color: textColor } : { color: textColor }) }}
                 onClick={handleToggle}
             >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -869,7 +886,7 @@ const ProjectList = () => {
     useEffect(() => { if (selectedIds.length === 0) setBulkClearChoice(false); }, [selectedIds]);
     const [masterFilter, setMasterFilter] = useState('すべて');
     const [lineSuspendedFilter, setLineSuspendedFilter] = useState('すべて');
-    const [hikariFilter, setHikariFilter] = useState('すべて');
+    const [lineFilter, setLineFilter] = useState('すべて');
     const [onsiteFilter, setOnsiteFilter] = useState('すべて');
     const [sortConfig, setSortConfig] = useState(() => {
         try { const s = localStorage.getItem('dm_sort_config'); return s ? JSON.parse(s) : { key: 'id', direction: 'asc' }; } catch { return { key: 'id', direction: 'asc' }; }
@@ -1005,10 +1022,11 @@ const ProjectList = () => {
             }
             return !p.line_suspended_date;
         })();
-        const matchHikari = hikariFilter === 'すべて' || (hikariFilter === '光コラボのみ' ? !!p.hikari_collab : !p.hikari_collab);
+        const category = lineCategoryOf(p);
+        const matchLine = lineFilter === 'すべて' || (lineFilter === 'フルタイム光以外' ? category !== 'フルタイム光' : category === lineFilter);
         const matchOnsite = onsiteFilter === 'すべて' || (onsiteFilter === '現地なしのみ' ? !!p.no_onsite : !p.no_onsite);
-        return matchSearch && matchStatus && matchMaster && matchLineSuspended && matchHikari && matchOnsite;
-    }), [sortedProjects, searchTerm, statusFilter, masterFilter, lineSuspendedFilter, hikariFilter, onsiteFilter]);
+        return matchSearch && matchStatus && matchMaster && matchLineSuspended && matchLine && matchOnsite;
+    }), [sortedProjects, searchTerm, statusFilter, masterFilter, lineSuspendedFilter, lineFilter, onsiteFilter]);
 
     /* ─── License stats ── */
     const masterDoneCount = useMemo(() => projects.filter(p => p.master_update_done).length, [projects]);
@@ -1026,13 +1044,14 @@ const ProjectList = () => {
     }, [filteredProjects, currentPage, isShowingAll]);
 
     // フィルター変更時はページ1に戻す
-    React.useEffect(() => { setCurrentPage(1); }, [searchTerm, statusFilter, masterFilter, lineSuspendedFilter, hikariFilter, onsiteFilter]);
+    React.useEffect(() => { setCurrentPage(1); }, [searchTerm, statusFilter, masterFilter, lineSuspendedFilter, lineFilter, onsiteFilter]);
 
     /* ─── Export ── */
     const exportFile = async (kind, format) => {
         try {
-            if (format === 'xlsx') await exportProjectsXlsx(filteredProjects, kind);
-            else exportProjectsCsv(filteredProjects, kind);
+            const label = lineFilter === 'すべて' ? '' : lineFilter;
+            if (format === 'xlsx') await exportProjectsXlsx(filteredProjects, kind, label);
+            else exportProjectsCsv(filteredProjects, kind, label);
         } catch (err) {
             alert(`出力に失敗しました: ${err.message || err}`);
         }
@@ -1341,7 +1360,7 @@ const ProjectList = () => {
                         <GlassDropdown labelPrefix="STATUS: " value={statusFilter} onChange={setStatusFilter} options={['すべて', '対応済以外', '未対応', '対応予定', '対応済', 'リスケ']} />
                         <GlassDropdown labelPrefix="MASTER: " value={masterFilter} onChange={setMasterFilter} options={['すべて', '未完了', '完了済み']} />
                         <GlassDropdown labelPrefix="LINE: " value={lineSuspendedFilter} onChange={setLineSuspendedFilter} options={['すべて', '未休止', '休止済', '1ヶ月超過']} />
-                        <GlassDropdown labelPrefix="光コラボ: " value={hikariFilter} onChange={setHikariFilter} options={['すべて', '光コラボのみ', '光コラボ以外']} />
+                        <GlassDropdown labelPrefix="回線: " value={lineFilter} onChange={setLineFilter} options={['すべて', ...LINE_CATEGORIES, 'フルタイム光以外']} />
                         <GlassDropdown labelPrefix="現地対応: " value={onsiteFilter} onChange={setOnsiteFilter} options={['すべて', '現地なしのみ', '現地ありのみ']} />
 
                         {/* ライセンス数設定（Admin/Manager のみ） */}
@@ -1465,7 +1484,7 @@ const ProjectList = () => {
                                             物件名 <SortIcon columnKey="name" sortConfig={sortConfig} />
                                         </th>
                                         <th className="px-4 py-6 w-[150px] border-b border-white/[0.08] cursor-pointer th-label-rich text-center align-middle" style={{ verticalAlign: 'middle', fontSize: '13px' }} onClick={() => handleSort('phone')}>
-                                            電話番号 <SortIcon columnKey="phone" sortConfig={sortConfig} />
+                                            電話番号・回線 <SortIcon columnKey="phone" sortConfig={sortConfig} />
                                         </th>
                                         <th className="px-4 py-6 w-[130px] border-b border-white/[0.08] cursor-pointer th-label-rich text-center align-middle" style={{ verticalAlign: 'middle', fontSize: '13px' }} onClick={() => handleSort('maintenance_month')}>
                                             メンテ月 <SortIcon columnKey="maintenance_month" sortConfig={sortConfig} />
@@ -1786,13 +1805,13 @@ const ProjectList = () => {
                                     </div>
                                     <div className="grid grid-cols-3 gap-5">
                                         <Field label="ステータス">
-                                            <select
-                                                style={{ ...inputStyle, cursor: 'pointer' }}
+                                            <GlassDropdown
+                                                useStatusColor
                                                 value={newProject.status}
-                                                onChange={e => setNewProject({ ...newProject, status: e.target.value })}
-                                            >
-                                                {['未対応', '対応予定', '対応済', 'リスケ'].map(s => <option key={s} value={s}>{s}</option>)}
-                                            </select>
+                                                options={STATUS_OPTIONS}
+                                                onChange={status => setNewProject({ ...newProject, status })}
+                                                triggerStyle={{ ...inputStyle, height: 'auto' }}
+                                            />
                                         </Field>
                                         <Field label="対応予定日">
                                             <input
@@ -1918,15 +1937,27 @@ const ProjectList = () => {
                                                     onChange={e => setEditingProject({ ...ep, phone: e.target.value })}
                                                 />
                                             </Field>
-                                            <Field label="住所">
-                                                <input
-                                                    type="text"
-                                                    style={inputStyle}
-                                                    value={safeAddress}
-                                                    onChange={e => setEditingProject({ ...ep, address: e.target.value })}
+                                            <Field label="回線">
+                                                <GlassDropdown
+                                                    value={lineCategoryOf(ep)}
+                                                    options={LINE_CATEGORY_CHOICES}
+                                                    triggerStyle={{ ...inputStyle, height: 'auto' }}
+                                                    onChange={category => {
+                                                        const base = projects.find(p => p.id === ep.original_id) || ep;
+                                                        setEditingProject({ ...ep, ...lineFieldsFor(category, base) });
+                                                    }}
                                                 />
                                             </Field>
                                         </div>
+
+                                        <Field label="住所">
+                                            <input
+                                                type="text"
+                                                style={inputStyle}
+                                                value={safeAddress}
+                                                onChange={e => setEditingProject({ ...ep, address: e.target.value })}
+                                            />
+                                        </Field>
 
                                         <div className="grid grid-cols-3 gap-5">
                                             <Field label="タイプ">
@@ -1957,13 +1988,13 @@ const ProjectList = () => {
 
                                         <div className="grid grid-cols-2 gap-5">
                                             <Field label="ステータス">
-                                                <select
-                                                    style={{ ...inputStyle, cursor: 'pointer' }}
+                                                <GlassDropdown
+                                                    useStatusColor
                                                     value={safeStatus}
-                                                    onChange={e => setEditingProject({ ...ep, status: e.target.value })}
-                                                >
-                                                    {['未対応', '対応予定', '対応済', 'リスケ'].map(s => <option key={s} value={s}>{s}</option>)}
-                                                </select>
+                                                    options={STATUS_OPTIONS}
+                                                    onChange={status => setEditingProject({ ...ep, status })}
+                                                    triggerStyle={{ ...inputStyle, height: 'auto' }}
+                                                />
                                             </Field>
                                             <Field label="対応予定日">
                                                 <input

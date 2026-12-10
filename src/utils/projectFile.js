@@ -1,10 +1,41 @@
 /* 物件一覧の出力（CSV / Excel）と取込（CSV / Excel）の読み込み・検証 */
 
+/* ─── 回線区分 ─────────────────────────────────────────────────────────── */
+// フルタイム光 = 光コラボ（hikari_collab）、光単独 = NTT 直契約の光回線。アナログは事業者に関係なくまとめる
+export const LINE_CATEGORIES = ['フルタイム光', '光単独', 'ソフトバンク', 'アナログ', '未登録'];
+export const LINE_CATEGORY_CHOICES = LINE_CATEGORIES.filter(c => c !== '未登録');
+const isAnalog = (p) => (p.line_type || '').includes('アナログ');
+export const lineCategoryOf = (p) => {
+    if (p.hikari_collab) return 'フルタイム光';
+    if (isAnalog(p)) return 'アナログ';
+    if (p.carrier === 'NTT') return '光単独';
+    if (p.carrier === 'Softbank') return 'ソフトバンク';
+    return '未登録';
+};
+
+// 区分を選び直したときに DB の hikari_collab / carrier / line_type をどう書くか。
+// base は編集前の物件。元と同じ区分に戻したときは元の値をそのまま使う
+export const lineFieldsFor = (category, base) => {
+    const original = { hikari_collab: !!base.hikari_collab, carrier: base.carrier ?? null, line_type: base.line_type || '' };
+    if (category === lineCategoryOf(base)) return original;
+    const digitalType = isAnalog(base) ? 'Ethernet' : original.line_type;
+    switch (category) {
+        case 'フルタイム光': return { hikari_collab: true, carrier: 'NTT', line_type: digitalType };
+        case '光単独': return { hikari_collab: false, carrier: 'NTT', line_type: digitalType };
+        case 'ソフトバンク': return { hikari_collab: false, carrier: 'Softbank', line_type: digitalType };
+        case 'アナログ': return base.carrier === 'Softbank'
+            ? { hikari_collab: false, carrier: 'Softbank', line_type: 'おとくライン(アナログ)' }
+            : { hikari_collab: false, carrier: 'NTT', line_type: 'アナログ(加入電話)' };
+        default: return original;
+    }
+};
+
 export const FILE_KINDS = {
     full: {
         label: '全項目',
         filePrefix: 'projects',
-        headers: ['号機ID', '物件名', '住所', '電話番号', 'ステータス', 'メンテ月', '対応日', 'マスタ更新', 'ロッカータイプ', '備考', '電話休止日', '現地対応'],
+        // 回線区分は出力だけ（取込では読まない）
+        headers: ['号機ID', '物件名', '住所', '電話番号', 'ステータス', 'メンテ月', '対応日', 'マスタ更新', 'ロッカータイプ', '備考', '電話休止日', '現地対応', '回線区分'],
         // 現地対応列を追加する前に出力したファイルも読めるように、先頭10列が一致すればよい
         requiredHeaderCount: 10,
         toRow: (p) => [
@@ -14,16 +45,17 @@ export const FILE_KINDS = {
             p.locker_type || '', p.notes || '',
             p.line_suspended_date || '',
             p.no_onsite ? '現地なし' : '現地あり',
+            lineCategoryOf(p),
         ],
-        colWidths: [10, 36, 40, 14, 10, 10, 12, 10, 14, 30, 12, 10],
+        colWidths: [10, 36, 40, 14, 10, 10, 12, 10, 14, 30, 12, 10, 12],
     },
     line: {
         label: '回線解約用',
         filePrefix: '回線解約',
-        headers: ['号機ID', '物件名', '回線番号', '休止日'],
+        headers: ['号機ID', '物件名', '回線番号', '休止日', '回線区分'],
         requiredHeaderCount: 4,
-        toRow: (p) => [p.id, p.name, p.phone || '', p.line_suspended_date || ''],
-        colWidths: [10, 40, 14, 12],
+        toRow: (p) => [p.id, p.name, p.phone || '', p.line_suspended_date || '', lineCategoryOf(p)],
+        colWidths: [10, 40, 14, 12, 12],
     },
 };
 
@@ -56,14 +88,16 @@ const triggerDownload = (blob, fileName) => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-export const exportProjectsCsv = (projects, kind) => {
+const fileBaseName = (def, label) => [def.filePrefix, label, localDate()].filter(Boolean).join('_');
+
+export const exportProjectsCsv = (projects, kind, label = '') => {
     const def = FILE_KINDS[kind];
     const rows = [def.headers, ...projects.map(def.toRow)];
     const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `${def.filePrefix}_${localDate()}.csv`);
+    triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `${fileBaseName(def, label)}.csv`);
 };
 
-export const exportProjectsXlsx = async (projects, kind) => {
+export const exportProjectsXlsx = async (projects, kind, label = '') => {
     const XLSX = await import('xlsx');
     const def = FILE_KINDS[kind];
     const wb = XLSX.utils.book_new();
@@ -79,7 +113,7 @@ export const exportProjectsXlsx = async (projects, kind) => {
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     triggerDownload(
         new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `${def.filePrefix}_${localDate()}.xlsx`,
+        `${fileBaseName(def, label)}.xlsx`,
     );
 };
 
@@ -190,7 +224,7 @@ export const checkHeader = (header, kind, sheetName = '') => {
     const where = sheetName ? `シート「${sheetName}」の` : '';
     const mismatch = def.headers.slice(0, def.requiredHeaderCount).findIndex((h, i) => cells[i] !== h);
     if (mismatch !== -1) {
-        const other = Object.entries(FILE_KINDS).find(([k, d]) => k !== kind && d.headers.every((h, i) => cells[i] === h));
+        const other = Object.entries(FILE_KINDS).find(([k, d]) => k !== kind && d.headers.slice(0, d.requiredHeaderCount).every((h, i) => cells[i] === h));
         throw new ImportFileError(other
             ? `${where}見出しは「${other[1].label}」の形式です。取込ボタンで「${other[1].label}」を選んでください。`
             : `${where}1行目の見出しが「${def.label}」の形式と違います（${mismatch + 1}列目: 「${cells[mismatch] ?? ''}」、正しくは「${def.headers[mismatch]}」）。\n` +
