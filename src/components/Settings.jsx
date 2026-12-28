@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { isAdminRole } from '../utils/roles';
 import { supabase } from '../lib/supabase';
+import { updateAvatar } from '../lib/avatarUpload';
 import {
     Settings as SettingsIcon, Bell, Mail, Send, LogOut,
     User, Shield, Check, Users, UserPlus, Trash2, Camera,
@@ -194,46 +195,23 @@ const Settings = () => {
 
     const handleAvatarFileChange = async (e) => {
         const file = e.target.files?.[0];
+        e.target.value = '';
         if (!file || !user?.id) return;
 
-        const fileExt = file.name.split('.').pop();
-        const filePath = `avatars/${user.id}.${fileExt}`;
+        try {
+            const avatarUrl = await updateAvatar(user.id, file);
+            const AVATAR_CACHE_KEY = 'dm_avatar_cache';
+            try {
+                const cache = JSON.parse(localStorage.getItem(AVATAR_CACHE_KEY) || '{}');
+                cache[user.id] = { ...(cache[user.id] || {}), avatar: avatarUrl };
+                localStorage.setItem(AVATAR_CACHE_KEY, JSON.stringify(cache));
+            } catch { /* ignore */ }
 
-        const { error: uploadError } = await supabase.storage
-            .from('avatars')
-            .upload(filePath, file, { upsert: true });
-
-        if (uploadError) {
-            console.error('Upload error:', uploadError);
-            alert('画像のアップロードに失敗しました。Supabase Storage の "avatars" バケットが作成されているか確認してください。');
-            return;
-        }
-
-        const { data: urlData } = supabase.storage
-            .from('avatars')
-            .getPublicUrl(filePath);
-
-        if (urlData?.publicUrl) {
-            const { error: updateError } = await supabase
-                .from('profiles')
-                .update({ avatar_url: urlData.publicUrl })
-                .eq('id', user.id);
-
-            if (!updateError) {
-                // Update local cache as well
-                const AVATAR_CACHE_KEY = 'dm_avatar_cache';
-                try {
-                    const cache = JSON.parse(localStorage.getItem(AVATAR_CACHE_KEY) || '{}');
-                    cache[user.id] = {
-                        ...(cache[user.id] || {}),
-                        avatar: urlData.publicUrl
-                    };
-                    localStorage.setItem(AVATAR_CACHE_KEY, JSON.stringify(cache));
-                } catch { /* ignore */ }
-
-                setUser(prev => ({ ...prev, avatar_url: urlData.publicUrl }));
-                alert('アバターを更新しました！');
-            }
+            setUser(prev => ({ ...prev, avatar_url: avatarUrl }));
+            alert('アバターを更新しました！');
+        } catch (err) {
+            console.error('Avatar update error:', err);
+            alert('写真を更新できませんでした: ' + err.message);
         }
     };
 
