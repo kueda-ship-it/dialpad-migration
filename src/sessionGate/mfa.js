@@ -26,6 +26,7 @@ export async function findVerifiedTotp() {
   if (error) throw error;
   return data.totp[0] ?? null;
 }
+export const TOTP_ISSUER = "FTS Apps";
 export async function enrollTotp() {
   const { data: list, error: listError } = await supabase.auth.mfa.listFactors();
   if (listError) throw listError;
@@ -36,6 +37,7 @@ export async function enrollTotp() {
   }
   const { data, error } = await supabase.auth.mfa.enroll({
     factorType: "totp",
+    issuer: TOTP_ISSUER,
     friendlyName: `${APP_LABEL} ${(/* @__PURE__ */ new Date()).toISOString()}`
   });
   if (error) throw error;

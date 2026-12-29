@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { signOutHere } from "./client";
-import { enrollTotp, findVerifiedTotp, isWrongCode, verifyTotp } from "./mfa";
+import { enrollTotp, findVerifiedTotp, isWrongCode, TOTP_ISSUER, verifyTotp } from "./mfa";
 const errorMessage = (e) => e instanceof Error ? e.message : String(e);
 export default function MfaScreen() {
   const [step, setStep] = useState({ kind: "loading" });
@@ -24,6 +24,25 @@ export default function MfaScreen() {
   return <div className="sg-overlay">
       <MfaCard step={step} onVerify={verifyTotp} onSignOut={() => void signOutHere()} />
     </div>;
+}
+const ON_PHONE = window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
+function ManualKey({ secret }) {
+  const [copied, setCopied] = useState(null);
+  const copy = () => {
+    navigator.clipboard.writeText(secret).then(() => setCopied(true), () => setCopied(false));
+  };
+  return <>
+      <ol className="mfa-steps">
+        <li>下のキーをコピーします。</li>
+        <li>Microsoft Authenticator を開き、「＋」→「その他」→「コードを手動で入力」と進みます。</li>
+        <li>アカウント名に「{TOTP_ISSUER}」、秘密鍵にコピーしたキーを入れます。</li>
+      </ol>
+      <code className="sg-key">{secret}</code>
+      <button type="button" className="sg-btn" onClick={copy}>
+        {copied ? "コピーしました" : "キーをコピー"}
+      </button>
+      {copied === false && <p>コピーできませんでした。キーを長押しして選んでください。</p>}
+    </>;
 }
 export function MfaCard({
   step,
@@ -62,14 +81,21 @@ export function MfaCard({
 
       {step.kind === "enroll" && <>
           <p>
-            はじめに、スマートフォンの認証アプリ（Microsoft Authenticator、Google 認証システムなど）でこの QR コードを読み取ってください。
+            {ON_PHONE ? "はじめに、スマートフォンの認証アプリに登録します。" : "はじめに、スマートフォンの認証アプリ（Microsoft Authenticator、Google 認証システムなど）でこの QR コードを読み取ってください。"}
           </p>
-          <img className="sg-qr mfa-qr" src={step.qrCode} alt="認証アプリ登録用の QR コード" />
-          <details className="sg-secret">
-            <summary>QR コードを読み取れないとき</summary>
-            <p>アプリで「キーを手入力」を選び、次の文字列を入れてください。</p>
-            <code className="sg-key">{step.secret}</code>
-          </details>
+          {ON_PHONE ? <>
+              <ManualKey secret={step.secret} />
+              <details className="sg-secret">
+                <summary>別のスマートフォンで読み取るとき</summary>
+                <img className="sg-qr mfa-qr" src={step.qrCode} alt="認証アプリ登録用の QR コード" />
+              </details>
+            </> : <>
+              <img className="sg-qr mfa-qr" src={step.qrCode} alt="認証アプリ登録用の QR コード" />
+              <details className="sg-secret">
+                <summary>QR コードを読み取れないとき</summary>
+                <ManualKey secret={step.secret} />
+              </details>
+            </>}
         </>}
 
       {step.kind === "verify" && <p>認証アプリに表示されている6桁のコードを入れてください。</p>}
