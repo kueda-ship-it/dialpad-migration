@@ -26,22 +26,28 @@ export default function MfaScreen() {
     </div>;
 }
 const ON_PHONE = window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
-function ManualKey({ secret }) {
+function CopyRow({ label, value }) {
   const [copied, setCopied] = useState(null);
   const copy = () => {
-    navigator.clipboard.writeText(secret).then(() => setCopied(true), () => setCopied(false));
+    navigator.clipboard.writeText(value).then(() => setCopied(true), () => setCopied(false));
   };
+  return <div className="mfa-copy">
+      <span>{label}</span>
+      <code className="sg-key">{value}</code>
+      <button type="button" className="sg-btn" aria-label={`${label}をコピー`} onClick={copy}>
+        {copied ? "コピー済み" : "コピー"}
+      </button>
+      {copied === false && <span role="alert">コピーできませんでした。文字を長押しして選んでください。</span>}
+    </div>;
+}
+function ManualKey({ secret }) {
   return <>
       <ol className="mfa-steps">
-        <li>下のキーをコピーします。</li>
         <li>Microsoft Authenticator を開き、「＋」→「その他」→「コードを手動で入力」と進みます。</li>
-        <li>アカウント名に「{TOTP_ISSUER}」、秘密鍵にコピーしたキーを入れます。</li>
+        <li>下のアカウント名とキーを、1つずつコピーして貼り付けます。</li>
       </ol>
-      <code className="sg-key">{secret}</code>
-      <button type="button" className="sg-btn" onClick={copy}>
-        {copied ? "コピーしました" : "キーをコピー"}
-      </button>
-      {copied === false && <p>コピーできませんでした。キーを長押しして選んでください。</p>}
+      <CopyRow label="アカウント名" value={TOTP_ISSUER} />
+      <CopyRow label="キー（秘密鍵）" value={secret} />
     </>;
 }
 export function MfaCard({
