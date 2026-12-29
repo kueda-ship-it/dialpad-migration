@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { ShieldCheck, Command } from 'lucide-react';
 import './Login.css';
+import { microsoftLoginParams } from '../sessionGate/loginPrompt';
 
 const Login = () => {
     const [loading, setLoading] = useState(false);
@@ -11,11 +12,13 @@ const Login = () => {
         try {
             setLoading(true);
             setError(null);
+            const queryParams = await microsoftLoginParams(() => supabase.rpc('auth_network_place'));
             const { error: authError } = await supabase.auth.signInWithOAuth({
                 provider: 'azure',
                 options: {
                     scopes: 'email profile User.Read',
-                    redirectTo: window.location.origin
+                    redirectTo: window.location.origin,
+                    queryParams
                 }
             });
 
